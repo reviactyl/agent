@@ -226,6 +226,15 @@ func postServerDeleteFiles(c *gin.Context) {
 		return
 	}
 
+	// Check the full request before deleting anything so a denylisted path
+	// cannot be removed and a mixed request cannot partially succeed.
+	for _, p := range data.Files {
+		if err := s.Filesystem().IsIgnored(path.Join(data.Root, p)); err != nil {
+			middleware.CaptureAndAbort(c, err)
+			return
+		}
+	}
+
 	if err := deleteFiles(c.Request.Context(), data.Root, data.Files, s.Filesystem().Delete); err != nil {
 		middleware.CaptureAndAbort(c, err)
 		return
