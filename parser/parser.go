@@ -682,7 +682,8 @@ func (f *ConfigurationFile) parsePropertiesFile(file ufs.File) error {
 			fmt.Fprintf(s, `\u%04x\u%04x`, hi, lo)
 			start = i + len(string(r))
 		}
-		s.WriteString(key[start:] + "=")
+		s.WriteString(key[start:])
+		s.WriteString("=")
 		start = 0
 		for i, r := range value {
 			if r <= 0xffff {
