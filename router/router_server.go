@@ -19,7 +19,15 @@ import (
 
 // Returns a single server from the collection of servers.
 func getServer(c *gin.Context) {
-	c.JSON(http.StatusOK, ExtractServer(c).ToAPIResponse())
+	s := ExtractServer(c)
+	response := struct {
+		server.APIResponse
+		Preview []string `json:"console_preview,omitempty"`
+	}{APIResponse: s.ToAPIResponse()}
+	if c.Query("console_preview") == "1" {
+		response.Preview = s.ConsolePreview()
+	}
+	c.JSON(http.StatusOK, &response)
 }
 
 // Returns the logs for a given server instance.

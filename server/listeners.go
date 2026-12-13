@@ -67,6 +67,7 @@ func (s *Server) processConsoleOutputEvent(v []byte) {
 		return
 	}
 
+	s.preview.append(v)
 	s.Sink(system.LogSink).Push(v)
 }
 

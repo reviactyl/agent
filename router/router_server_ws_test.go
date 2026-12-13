@@ -1,6 +1,7 @@
 package router
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -227,5 +228,45 @@ func TestAuthenticatedWebsocketsAreLimited(t *testing.T) {
 	}
 	if _, err := dialWebsocket(t, url); err == nil {
 		t.Fatal("expected new connections to be refused once the limit is reached")
+	}
+}
+
+type consoleEnvironment struct{ runningEnvironment }
+
+func (consoleEnvironment) IsRunning(context.Context) (bool, error) { return true, nil }
+func (consoleEnvironment) Readlog(int) ([]string, error)           { return []string{"ready"}, nil }
+
+func TestInitialConsoleReplay(t *testing.T) {
+	url, s := startWebsocketTestServerFor(t)
+	s.Environment = consoleEnvironment{}
+	conn, err := dialWebsocket(t, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := authenticationMessage(t)
+	auth.SendLogs = true
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if err := conn.WriteJSON(auth); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []websocket.Message{
+		{Event: websocket.AuthenticationSuccessEvent, Args: []string{"console history"}},
+		{Event: server.StatusEvent, Args: []string{"running"}},
+		{Event: websocket.ConsoleHistoryEvent, Args: []string{"ready"}},
+	} {
+		var got websocket.Message
+		if err := conn.ReadJSON(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Event != want.Event || len(got.Args) != 1 || got.Args[0] != want.Args[0] {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+	if err := conn.WriteJSON(auth); err != nil {
+		t.Fatal(err)
+	}
+	var refreshed websocket.Message
+	if err := conn.ReadJSON(&refreshed); err != nil || refreshed.Event != websocket.AuthenticationSuccessEvent || len(refreshed.Args) != 0 {
+		t.Fatalf("unexpected refresh: %v %v", refreshed, err)
 	}
 }
