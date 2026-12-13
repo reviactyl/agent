@@ -31,6 +31,10 @@ import (
 func getServerFileContents(c *gin.Context) {
 	s := middleware.ExtractServer(c)
 	p := strings.TrimLeft(c.Query("file"), "/")
+	if err := s.Filesystem().IsIgnored(p); err != nil {
+		middleware.CaptureAndAbort(c, err)
+		return
+	}
 	f, st, err := s.Filesystem().File(p)
 	if err != nil {
 		middleware.CaptureAndAbort(c, err)
@@ -81,7 +85,18 @@ func getServerListDirectory(c *gin.Context) {
 	if stats, err := s.Filesystem().ListDirectory(dir); err != nil {
 		middleware.CaptureAndAbort(c, err)
 	} else {
-		c.JSON(http.StatusOK, stats)
+		// Entries on the denylist are not shown.
+		visible := make([]filesystem.Stat, 0, len(stats))
+		for _, st := range stats {
+			p := path.Join(dir, st.Name())
+			if st.IsDir() {
+				p += "/"
+			}
+			if s.Filesystem().IsIgnored(p) == nil {
+				visible = append(visible, st)
+			}
+		}
+		c.JSON(http.StatusOK, visible)
 	}
 }
 
@@ -115,6 +130,16 @@ func putServerRenameFiles(c *gin.Context) {
 	for _, p := range data.Files {
 		pf := path.Join(data.Root, p.From)
 		pt := path.Join(data.Root, p.To)
+
+		if err := s.Filesystem().IsIgnored(pf); err != nil {
+			middleware.CaptureAndAbort(c, err)
+			return
+		}
+
+		if err := s.Filesystem().IsIgnored(pt); err != nil {
+			middleware.CaptureAndAbort(c, err)
+			return
+		}
 
 		g.Go(func() error {
 			select {
@@ -413,6 +438,11 @@ func postServerCreateDirectory(c *gin.Context) {
 		return
 	}
 
+	if err := s.Filesystem().IsIgnored(path.Join(data.Path, data.Name)); err != nil {
+		middleware.CaptureAndAbort(c, err)
+		return
+	}
+
 	if err := s.Filesystem().CreateDirectory(data.Name, data.Path); err != nil {
 		if err.Error() == "not a directory" {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
@@ -554,6 +584,10 @@ func postServerChmodFile(c *gin.Context) {
 
 	// Loop over the array of files passed in and perform the move or rename action against each.
 	for _, p := range data.Files {
+		if err := s.Filesystem().IsIgnored(path.Join(data.Root, p.File)); err != nil {
+			middleware.CaptureAndAbort(c, err)
+			return
+		}
 		g.Go(func() error {
 			select {
 			case <-ctx.Done():

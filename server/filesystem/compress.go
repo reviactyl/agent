@@ -35,7 +35,7 @@ func (fs *Filesystem) CompressFiles(dir string, paths []string, format string) (
 	if format != "zip" && format != "tar.gz" {
 		return nil, errors.New("unsupported archive format")
 	}
-	a := &Archive{Filesystem: fs, BaseDirectory: dir, Files: paths, Format: format}
+	a := &Archive{Filesystem: fs, BaseDirectory: dir, Files: paths, Format: format, SkipDenylisted: true}
 	name := fmt.Sprintf("archive-%s", strings.ReplaceAll(time.Now().Format(time.RFC3339), ":", ""))
 	var d string
 	var f ufs.File
