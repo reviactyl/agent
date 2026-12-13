@@ -24,7 +24,7 @@ import (
 func TestDeleteFilesCanceledRequestPreservesFiles(t *testing.T) {
 	u := newUploadTest(t, 1, 0)
 	s, err := server.NewEmptyManager(nil).InitServer(uploadTestServerUuid, remote.ServerConfigurationResponse{
-		Settings: []byte(fmt.Sprintf(`{"uuid":%q}`, uploadTestServerUuid)), ProcessConfiguration: &remote.ProcessConfiguration{},
+		Settings: fmt.Appendf(nil, `{"uuid":%q}`, uploadTestServerUuid), ProcessConfiguration: &remote.ProcessConfiguration{},
 	})
 	require.NoError(t, err)
 	t.Cleanup(s.CtxCancel)
