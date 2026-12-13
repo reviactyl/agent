@@ -15,6 +15,7 @@ import (
 	"time"
 
 	. "github.com/franela/goblin"
+	"github.com/stretchr/testify/require"
 )
 
 func TestFilesystem_DecompressSymlinks(t *testing.T) {
@@ -796,4 +797,38 @@ func TestDecompressHardlinkedReplacementPreservesFilesOnQuotaFailure(t *testing.
 			})
 		}
 	}
+}
+
+func TestFilesystem_DecompressRejectsLzip(t *testing.T) {
+	g := Goblin(t)
+	fs, rfs := NewFs()
+
+	g.Describe("LZIP", func() {
+		g.It("is refused as an unknown archive", func() {
+			require.NoError(t, rfs.CreateServerFile("./big.lz", []byte("LZIP\x01\x16")))
+
+			err := fs.DecompressFile(context.Background(), "/", "big.lz")
+			g.Assert(IsErrorCode(err, ErrCodeUnknownArchive)).IsTrue()
+
+			fs.SetDiskLimit(1 << 30)
+			err = fs.SpaceAvailableForDecompression(context.Background(), "/", "big.lz")
+			g.Assert(IsErrorCode(err, ErrCodeUnknownArchive)).IsTrue()
+		})
+
+		g.It("still extracts a normal archive", func() {
+			c, err := os.ReadFile("./testdata/test.tar.gz")
+			g.Assert(err).IsNil()
+			g.Assert(rfs.CreateServerFile("./test.tar.gz", c)).IsNil()
+
+			err = fs.DecompressFile(context.Background(), "/", "test.tar.gz")
+			g.Assert(err).IsNil()
+
+			_, err = rfs.StatServerFile("test/outside.txt")
+			g.Assert(err).IsNil()
+		})
+
+		g.AfterEach(func() {
+			_ = fs.TruncateRootDirectory()
+		})
+	})
 }
