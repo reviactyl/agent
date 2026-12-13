@@ -27,8 +27,16 @@ import (
 func (h *Handler) registerListenerEvents(ctx context.Context) {
 	h.Logger().Debug("registering event listeners for connection")
 
+	eventChan := make(chan []byte)
+	logOutput := make(chan []byte, 8)
+	installOutput := make(chan []byte, 4)
+
+	h.server.Events().On(eventChan) // TODO: make a sinky
+	h.server.Sink(system.LogSink).On(logOutput)
+	h.server.Sink(system.InstallSink).On(installOutput)
+
 	go func() {
-		if err := h.listenForServerEvents(ctx); err != nil {
+		if err := h.listenForServerEvents(ctx, eventChan, logOutput, installOutput); err != nil {
 			h.Logger().Warn("error while processing server event; closing websocket connection")
 			if err := h.Connection.Close(); err != nil {
 				h.Logger().WithField("error", errors.WithStack(err)).Error("error closing websocket connection")
@@ -69,20 +77,12 @@ func (h *Handler) listenForExpiration(ctx context.Context) {
 // ListenForServerEvents will listen for different events happening on a server
 // and send them along to the connected websocket client. This function will
 // block until the context provided to it is canceled.
-func (h *Handler) listenForServerEvents(ctx context.Context) error {
+func (h *Handler) listenForServerEvents(ctx context.Context, eventChan, logOutput, installOutput chan []byte) error {
 	var o sync.Once
 	var err error
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-
-	eventChan := make(chan []byte)
-	logOutput := make(chan []byte, 8)
-	installOutput := make(chan []byte, 4)
-
-	h.server.Events().On(eventChan) // TODO: make a sinky
-	h.server.Sink(system.LogSink).On(logOutput)
-	h.server.Sink(system.InstallSink).On(installOutput)
 
 	onError := func(evt string, err2 error) {
 		h.Logger().WithField("event", evt).WithField("error", err2).Error("failed to send event over server websocket")

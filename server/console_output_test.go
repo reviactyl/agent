@@ -53,3 +53,30 @@ func TestConsoleOutputIsCheckedAsItIsRead(t *testing.T) {
 		t.Fatal("expected the line to be processed once it could be checked")
 	}
 }
+
+func TestConsolePreviewBounds(t *testing.T) {
+	cfg, err := config.NewAtPath(filepath.Join(t.TempDir(), "config.yml"))
+	require.NoError(t, err)
+	cfg.AuthenticationToken = "test-token"
+	cfg.System.WebsocketLogCount = 150
+	config.Set(cfg)
+	s, err := New(nil)
+	require.NoError(t, err)
+	env := &blockingStateEnvironment{release: make(chan struct{})}
+	close(env.release)
+	s.Environment = env
+	for i := range previewLines + 1 {
+		s.preview.append([]byte{byte(i)})
+	}
+	snapshot := s.ConsolePreview()
+	require.Len(t, snapshot, previewLines)
+	require.Equal(t, "\x01", snapshot[0])
+	s.preview.append(make([]byte, previewBytes))
+	require.Len(t, s.ConsolePreview(), 1)
+	require.Equal(t, "\x01", snapshot[0])
+	s.preview.append(make([]byte, previewBytes+1))
+	require.Empty(t, s.ConsolePreview())
+	s.preview.append([]byte("last"))
+	s.preview.clear()
+	require.Empty(t, s.ConsolePreview())
+}

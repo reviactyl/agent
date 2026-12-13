@@ -70,6 +70,7 @@ type Server struct {
 	// The console throttler instance used to control outputs.
 	throttler    *ConsoleThrottle
 	throttleOnce sync.Once
+	preview      consolePreview
 
 	// Tracks open websocket connections for the server.
 	wsBag       *WebsocketBag
@@ -360,6 +361,7 @@ func (s *Server) OnStateChange() {
 	// Reset the resource usage to 0 when the process fully stops so that all the UI
 	// views in the Panel correctly display 0.
 	if st == environment.ProcessOfflineState {
+		s.preview.clear()
 		s.resources.Reset()
 		s.Events().Publish(StatsEvent, s.Proc())
 	}

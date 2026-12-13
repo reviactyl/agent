@@ -9,6 +9,7 @@ const (
 	AuthenticationEvent        = Event("auth")
 	SetStateEvent              = Event("set state")
 	SendServerLogsEvent        = Event("send logs")
+	ConsoleHistoryEvent        = Event("console history")
 	SendCommandEvent           = Event("send command")
 	SendStatsEvent             = Event("send stats")
 	ErrorEvent                 = Event("daemon error")
@@ -22,5 +23,6 @@ type Message struct {
 
 	// The data to pass along, only used by power/command currently. Other requests
 	// should either omit the field or pass an empty value as it is ignored.
-	Args []string `json:"args,omitempty"`
+	Args     []string `json:"args,omitempty"`
+	SendLogs bool     `json:"send_logs,omitempty"`
 }

@@ -393,7 +393,11 @@ func (h *Handler) HandleInbound(ctx context.Context, m Message) error {
 			h.setJwt(token)
 
 			// Tell the client they authenticated successfully.
-			_ = h.unsafeSendJson(Message{Event: AuthenticationSuccessEvent})
+			reply := Message{Event: AuthenticationSuccessEvent}
+			if newConnection && m.SendLogs {
+				reply.Args = []string{string(ConsoleHistoryEvent)}
+			}
+			_ = h.unsafeSendJson(reply)
 
 			// Check if the client was refreshing their authentication token
 			// instead of authenticating for the first time.
@@ -430,6 +434,9 @@ func (h *Handler) HandleInbound(ctx context.Context, m Message) error {
 				}
 			}
 
+			if m.SendLogs && !h.IsThrottled(SendServerLogsEvent) {
+				return h.sendLogs(true)
+			}
 			return nil
 		}
 	case SetStateEvent:
@@ -468,27 +475,7 @@ func (h *Handler) HandleInbound(ctx context.Context, m Message) error {
 			return err
 		}
 	case SendServerLogsEvent:
-		{
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second*5)
-			defer cancel()
-			if running, _ := h.server.Environment.IsRunning(ctx); !running {
-				return nil
-			}
-
-			logs, err := h.server.Environment.Readlog(config.Get().System.WebsocketLogCount)
-			if err != nil {
-				return err
-			}
-
-			for _, line := range logs {
-				_ = h.SendJson(Message{
-					Event: server.ConsoleOutputEvent,
-					Args:  []string{line},
-				})
-			}
-
-			return nil
-		}
+		return h.sendLogs(false)
 	case SendStatsEvent:
 		{
 			b, _ := json.Marshal(h.server.Proc())
@@ -529,6 +516,34 @@ func (h *Handler) HandleInbound(ctx context.Context, m Message) error {
 			})
 			return nil
 		}
+	}
+
+	return nil
+}
+
+func (h *Handler) sendLogs(batch bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second*5)
+	defer cancel()
+	var logs []string
+	var err error
+	if running, _ := h.server.Environment.IsRunning(ctx); running {
+		logs, err = h.server.Environment.Readlog(config.Get().System.WebsocketLogCount)
+	}
+	if batch {
+		if sendErr := h.SendJson(Message{Event: ConsoleHistoryEvent, Args: logs}); sendErr != nil {
+			return sendErr
+		}
+		return err
+	}
+	if err != nil {
+		return err
+	}
+
+	for _, line := range logs {
+		_ = h.SendJson(Message{
+			Event: server.ConsoleOutputEvent,
+			Args:  []string{line},
+		})
 	}
 
 	return nil
