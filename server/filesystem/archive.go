@@ -189,7 +189,11 @@ func (a *Archive) Stream(ctx context.Context, w io.Writer) (streamErr error) {
 		next := callback
 		callback = func(dirfd int, name, relative string, d ufs.DirEntry) error {
 			// If the file is denylisted, skip it.
-			if a.Filesystem.IsIgnored(path.Join(a.BaseDirectory, relative)) != nil {
+			ignoredPath := path.Join(a.BaseDirectory, relative)
+			if d.IsDir() {
+				ignoredPath += "/"
+			}
+			if a.Filesystem.IsIgnored(ignoredPath) != nil {
 				return nil
 			}
 			return next(dirfd, name, relative, d)
