@@ -90,15 +90,23 @@ func (s *Server) getServerwideIgnoredFiles() (string, error) {
 // status, but that won't emit a websocket event.
 func (s *Server) Backup(b backup.BackupInterface) error {
 	ignored := b.Ignored()
+	var ad *backup.ArchiveDetails
+	var err error
 	if b.Ignored() == "" {
-		if i, err := s.getServerwideIgnoredFiles(); err != nil {
-			log.WithField("server", s.ID()).WithField("error", err).Warn("failed to get server-wide ignored files")
+		i, ignoreErr := s.getServerwideIgnoredFiles()
+		if ignoreErr != nil {
+			log.WithField("server", s.ID()).WithField("error", ignoreErr).Warn("failed to get server-wide ignored files")
+			// Do not create an archive without exclusions that could not be
+			// loaded or validated.
+			err = ignoreErr
 		} else {
 			ignored = i
 		}
 	}
 
-	ad, err := b.Generate(s.Context(), s.Filesystem(), ignored)
+	if err == nil {
+		ad, err = b.Generate(s.Context(), s.Filesystem(), ignored)
+	}
 	if err != nil {
 		if err := s.notifyPanelOfBackup(b.Identifier(), &backup.ArchiveDetails{}, false); err != nil {
 			s.Log().WithFields(log.Fields{

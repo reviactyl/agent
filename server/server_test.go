@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,6 +31,16 @@ type backupStatusClient struct {
 
 type callbackTestBackup struct {
 	*backup.LocalBackup
+}
+
+type trackingBackup struct {
+	backup.BackupInterface
+	generateCalled bool
+}
+
+func (b *trackingBackup) Generate(context.Context, *filesystem.Filesystem, string) (*backup.ArchiveDetails, error) {
+	b.generateCalled = true
+	return nil, errors.New("unexpected backup generation")
 }
 
 func (b callbackTestBackup) Generate(ctx context.Context, fsys *filesystem.Filesystem, ignored string) (*backup.ArchiveDetails, error) {
@@ -132,6 +143,40 @@ func TestGetServerwideIgnoredFilesReadsDenylistedIgnoreFiles(t *testing.T) {
 	want := contents + secondary
 	if got != want {
 		t.Fatalf("getServerwideIgnoredFiles() = %q, want %q", got, want)
+	}
+}
+
+func TestBackupFailsWhenCombinedIgnoreFilesExceedLimits(t *testing.T) {
+	config.Set(&config.Configuration{AuthenticationToken: "test", System: config.SystemConfiguration{BackupDirectory: t.TempDir()}})
+	root := t.TempDir()
+	var pteroignore, dotIgnore strings.Builder
+	for i := 0; i < 150; i++ {
+		fmt.Fprintf(&pteroignore, "ptero-%03d\n", i)
+		fmt.Fprintf(&dotIgnore, "ignore-%03d\n", i)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".pteroignore"), []byte(pteroignore.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".ignore"), []byte(dotIgnore.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fsys, err := filesystem.New(root, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fsys.UnixFS().Close() })
+
+	client := &backupStatusClient{}
+	b := &trackingBackup{BackupInterface: backup.NewLocal(nil, "00000000-0000-0000-0000-000000000001", "", "tar.gz")}
+	srv := &Server{ctx: context.Background(), client: client, fs: fsys}
+	if err := srv.Backup(b); err == nil {
+		t.Fatal("Backup() succeeded with invalid combined ignore files")
+	}
+	if b.generateCalled {
+		t.Fatal("backup generation ran without validated exclusions")
+	}
+	if client.request.Successful {
+		t.Fatal("backup failure was reported as successful")
 	}
 }
 
