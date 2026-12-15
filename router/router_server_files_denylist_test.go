@@ -130,6 +130,22 @@ func TestFileRoutesRefuseDenylistedPaths(t *testing.T) {
 	st, err := os.Stat(filepath.Join(d.root, "blocked.txt"))
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o644), st.Mode().Perm())
+	status, _ = d.do(t, http.MethodPost, "/chmod", map[string]any{"root": "/", "files": []map[string]string{
+		{"file": "open.txt", "mode": "600"},
+		{"file": "blocked.txt", "mode": "777"},
+	}})
+	require.Equal(t, http.StatusForbidden, status)
+	st, err = os.Stat(filepath.Join(d.root, "open.txt"))
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o644), st.Mode().Perm())
+
+	status, _ = d.do(t, http.MethodPut, "/rename", map[string]any{"root": "/", "files": []map[string]string{
+		{"from": "open.txt", "to": "renamed.txt"},
+		{"from": "blocked.txt", "to": "other.txt"},
+	}})
+	require.Equal(t, http.StatusForbidden, status)
+	require.True(t, exists("open.txt"))
+	require.False(t, exists("renamed.txt"))
 
 	status, _ = d.do(t, http.MethodPost, "/create-directory", map[string]any{"name": "blocked.txt", "path": "/new"})
 	require.Equal(t, http.StatusForbidden, status)
