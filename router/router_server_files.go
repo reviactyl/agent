@@ -31,6 +31,10 @@ import (
 func getServerFileContents(c *gin.Context) {
 	s := middleware.ExtractServer(c)
 	p := strings.TrimLeft(c.Query("file"), "/")
+	if err := s.Filesystem().IsIgnored(p); err != nil {
+		middleware.CaptureAndAbort(c, err)
+		return
+	}
 	f, st, err := s.Filesystem().File(p)
 	if err != nil {
 		middleware.CaptureAndAbort(c, err)
@@ -81,7 +85,18 @@ func getServerListDirectory(c *gin.Context) {
 	if stats, err := s.Filesystem().ListDirectory(dir); err != nil {
 		middleware.CaptureAndAbort(c, err)
 	} else {
-		c.JSON(http.StatusOK, stats)
+		// Entries on the denylist are not shown.
+		visible := make([]filesystem.Stat, 0, len(stats))
+		for _, st := range stats {
+			p := path.Join(dir, st.Name())
+			if st.IsDir() {
+				p += "/"
+			}
+			if s.Filesystem().IsIgnored(p) == nil {
+				visible = append(visible, st)
+			}
+		}
+		c.JSON(http.StatusOK, visible)
 	}
 }
 
@@ -110,24 +125,33 @@ func putServerRenameFiles(c *gin.Context) {
 		return
 	}
 
-	g, ctx := errgroup.WithContext(c.Request.Context())
-	// Loop over the array of files passed in and perform the move or rename action against each.
+	// Check the entire request before starting workers so a denied path cannot
+	// leave earlier rename operations running after the request returns.
 	for _, p := range data.Files {
 		pf := path.Join(data.Root, p.From)
 		pt := path.Join(data.Root, p.To)
 
+		if err := s.Filesystem().IsIgnored(pf); err != nil {
+			middleware.CaptureAndAbort(c, err)
+			return
+		}
+
+		if err := s.Filesystem().IsIgnored(pt); err != nil {
+			middleware.CaptureAndAbort(c, err)
+			return
+		}
+	}
+
+	g, ctx := errgroup.WithContext(c.Request.Context())
+	for _, p := range data.Files {
+		pf := path.Join(data.Root, p.From)
+		pt := path.Join(data.Root, p.To)
 		g.Go(func() error {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
 			default:
-				fs := s.Filesystem()
-				// Ignore renames on a file that is on the denylist (both as the rename from or
-				// the rename to value).
-				if err := fs.IsIgnored(pf, pt); err != nil {
-					return err
-				}
-				if err := fs.Rename(pf, pt); err != nil {
+				if err := s.Filesystem().Rename(pf, pt); err != nil {
 					return err
 				}
 				return nil
@@ -199,6 +223,15 @@ func postServerDeleteFiles(c *gin.Context) {
 			"error": "No files were specified for deletion.",
 		})
 		return
+	}
+
+	// Validate every path before starting any deletions so a denied path cannot
+	// be removed and a mixed request cannot partially delete allowed files.
+	for _, p := range data.Files {
+		if err := s.Filesystem().IsIgnored(path.Join(data.Root, p)); err != nil {
+			middleware.CaptureAndAbort(c, err)
+			return
+		}
 	}
 
 	if err := deleteFiles(c.Request.Context(), data.Root, data.Files, s.Filesystem().Delete); err != nil {
@@ -413,6 +446,11 @@ func postServerCreateDirectory(c *gin.Context) {
 		return
 	}
 
+	if err := s.Filesystem().IsIgnored(path.Join(data.Path, data.Name)); err != nil {
+		middleware.CaptureAndAbort(c, err)
+		return
+	}
+
 	if err := s.Filesystem().CreateDirectory(data.Name, data.Path); err != nil {
 		if err.Error() == "not a directory" {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
@@ -528,8 +566,6 @@ type chmodFile struct {
 	Mode string `json:"mode"`
 }
 
-var errInvalidFileMode = errors.New("invalid file mode")
-
 func postServerChmodFile(c *gin.Context) {
 	s := ExtractServer(c)
 
@@ -550,21 +586,33 @@ func postServerChmodFile(c *gin.Context) {
 		return
 	}
 
-	g, ctx := errgroup.WithContext(context.Background())
-
-	// Loop over the array of files passed in and perform the move or rename action against each.
+	type chmodOperation struct {
+		path string
+		mode os.FileMode
+	}
+	operations := make([]chmodOperation, 0, len(data.Files))
 	for _, p := range data.Files {
+		filePath := path.Join(data.Root, p.File)
+		if err := s.Filesystem().IsIgnored(filePath); err != nil {
+			middleware.CaptureAndAbort(c, err)
+			return
+		}
+		mode, err := strconv.ParseUint(p.Mode, 8, 32)
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Invalid file mode."})
+			return
+		}
+		operations = append(operations, chmodOperation{path: filePath, mode: os.FileMode(mode)})
+	}
+
+	g, ctx := errgroup.WithContext(c.Request.Context())
+	for _, op := range operations {
 		g.Go(func() error {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
 			default:
-				mode, err := strconv.ParseUint(p.Mode, 8, 32)
-				if err != nil {
-					return errInvalidFileMode
-				}
-
-				if err := s.Filesystem().Chmod(path.Join(data.Root, p.File), os.FileMode(mode)); err != nil {
+				if err := s.Filesystem().Chmod(op.path, op.mode); err != nil {
 					return err
 				}
 
@@ -574,12 +622,6 @@ func postServerChmodFile(c *gin.Context) {
 	}
 
 	if err := g.Wait(); err != nil {
-		if errors.Is(err, errInvalidFileMode) {
-			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
-				"error": "Invalid file mode.",
-			})
-			return
-		}
 		if errors.Is(err, os.ErrNotExist) {
 			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{
 				"error": "The requested file was not found on the system.",

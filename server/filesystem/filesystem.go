@@ -99,12 +99,36 @@ func (fs *Filesystem) ReadDirStat(path string) ([]ufs.FileInfo, error) {
 
 // File returns a reader for a file instance as well as the stat information.
 func (fs *Filesystem) File(p string) (ufs.File, Stat, error) {
+	// Check the user supplied path before opening it, then check the path of the
+	// opened file descriptor. The latter catches intermediate symlinks into a
+	// denylisted directory, and resolving the descriptor after open avoids a
+	// check-then-open symlink race.
+	if err := fs.IsIgnored(p); err != nil {
+		return nil, Stat{}, err
+	}
 	f, err := fs.unixFS.Open(p)
 	if err != nil {
 		return nil, Stat{}, err
 	}
 	st, err := statFromFile(f)
 	if err != nil {
+		_ = f.Close()
+		return nil, Stat{}, err
+	}
+	resolved, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", f.Fd()))
+	if err != nil {
+		_ = f.Close()
+		return nil, Stat{}, err
+	}
+	relative, err := filepath.Rel(fs.Path(), resolved)
+	if err != nil {
+		_ = f.Close()
+		return nil, Stat{}, err
+	}
+	if st.IsDir() {
+		relative += "/"
+	}
+	if err := fs.IsIgnored(relative); err != nil {
 		_ = f.Close()
 		return nil, Stat{}, err
 	}

@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -71,6 +72,10 @@ type Archive struct {
 	// option, if unspecified, all files in the BaseDirectory will be archived
 	// unless Ignore is set.
 	Files []string
+
+	// SkipDenylisted leaves files that match the server's file denylist out of
+	// the archive.
+	SkipDenylisted bool
 
 	// Progress wraps the writer of the archive to pass through the progress tracker.
 	Progress *progress.Progress
@@ -178,6 +183,21 @@ func (a *Archive) Stream(ctx context.Context, w io.Writer) (streamErr error) {
 		callback = a.withFilesCallback()
 	} else {
 		callback = a.callback()
+	}
+
+	if a.SkipDenylisted {
+		next := callback
+		callback = func(dirfd int, name, relative string, d ufs.DirEntry) error {
+			// If the file is denylisted, skip it.
+			ignoredPath := path.Join(a.BaseDirectory, relative)
+			if d.IsDir() {
+				ignoredPath += "/"
+			}
+			if a.Filesystem.IsIgnored(ignoredPath) != nil {
+				return nil
+			}
+			return next(dirfd, name, relative, d)
+		}
 	}
 
 	if a.zw == nil {

@@ -633,7 +633,11 @@ func (f *ConfigurationFile) parsePropertiesFile(file ufs.File) error {
 		return errors.WithStackIf(err)
 	}
 
-	p, err := properties.Load(decodePropertiesSurrogates(b), properties.UTF8)
+	l := &properties.Loader{
+		Encoding:         properties.UTF8,
+		DisableExpansion: true,
+	}
+	p, err := l.LoadBytes(decodePropertiesSurrogates(b))
 	if err != nil {
 		return errors.Wrap(err, "parser: could not load properties file for configuration update")
 	}
@@ -678,7 +682,8 @@ func (f *ConfigurationFile) parsePropertiesFile(file ufs.File) error {
 			fmt.Fprintf(s, `\u%04x\u%04x`, hi, lo)
 			start = i + len(string(r))
 		}
-		s.WriteString(key[start:] + "=")
+		s.WriteString(key[start:])
+		s.WriteString("=")
 		start = 0
 		for i, r := range value {
 			if r <= 0xffff {
