@@ -40,7 +40,10 @@ func (s *Server) notifyPanelOfBackup(uuid string, ad *backup.ArchiveDetails, suc
 
 // Get all of the ignored files for a server based on its .pteroignore file in the root.
 func (s *Server) getServerwideIgnoredFiles() (string, error) {
-	f, st, err := s.Filesystem().File(".pteroignore")
+	// This is trusted backup metadata, not a file being exposed to a user.
+	// Open it through UnixFS to retain root containment while bypassing the
+	// user-facing denylist enforced by Filesystem.File.
+	f, err := s.Filesystem().UnixFS().Open(".pteroignore")
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", nil
@@ -48,6 +51,10 @@ func (s *Server) getServerwideIgnoredFiles() (string, error) {
 		return "", err
 	}
 	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
 	if st.Mode()&os.ModeSymlink != 0 || st.Size() > filesystem.MaxIgnoreLength {
 		// Don't read a symlinked ignore file, or a file larger than the maximum list in size.
 		return "", nil
