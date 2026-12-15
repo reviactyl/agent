@@ -63,7 +63,7 @@ func TestCompressFilesSkipsDenylistedFiles(t *testing.T) {
 		got = append(got, h.Name)
 	}
 
-	want := map[string]bool{"open.txt": true, "sub/ok.txt": true}
+	want := map[string]bool{"open.txt": true, "sub": true, "sub/ok.txt": true}
 	if len(got) != len(want) {
 		t.Fatalf("unexpected archive entries: %v", got)
 	}
