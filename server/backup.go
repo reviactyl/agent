@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"io"
 	"io/fs"
 	"os"
@@ -38,35 +39,50 @@ func (s *Server) notifyPanelOfBackup(uuid string, ad *backup.ArchiveDetails, suc
 	return nil
 }
 
-// Get all of the ignored files for a server based on its .pteroignore file in the root.
+// Get all of the ignored files for a server based on its root ignore files.
 func (s *Server) getServerwideIgnoredFiles() (string, error) {
-	// This is trusted backup metadata, not a file being exposed to a user.
-	// Open it through UnixFS to retain root containment while bypassing the
-	// user-facing denylist enforced by Filesystem.File.
-	f, err := s.Filesystem().UnixFS().Open(".pteroignore")
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", nil
+	var combined bytes.Buffer
+	for _, name := range []string{".pteroignore", ".ignore"} {
+		// These are trusted backup metadata, not files being exposed to a user.
+		// Open through UnixFS to retain root containment while bypassing the
+		// user-facing denylist enforced by Filesystem.File.
+		f, err := s.Filesystem().UnixFS().Open(name)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return "", err
 		}
-		return "", err
+		st, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			return "", err
+		}
+		if st.Mode()&os.ModeSymlink != 0 || st.Size() > filesystem.MaxIgnoreLength {
+			// Ignore symlinked files and files larger than the supported limit.
+			_ = f.Close()
+			continue
+		}
+		b, readErr := io.ReadAll(io.LimitReader(f, filesystem.MaxIgnoreLength+1))
+		closeErr := f.Close()
+		if readErr != nil {
+			return "", readErr
+		}
+		if closeErr != nil {
+			return "", closeErr
+		}
+		if len(b) > filesystem.MaxIgnoreLength {
+			continue
+		}
+		if combined.Len() > 0 && len(b) > 0 && combined.Bytes()[combined.Len()-1] != '\n' {
+			combined.WriteByte('\n')
+		}
+		combined.Write(b)
 	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return "", err
-	}
-	if st.Mode()&os.ModeSymlink != 0 || st.Size() > filesystem.MaxIgnoreLength {
-		// Don't read a symlinked ignore file, or a file larger than the maximum list in size.
-		return "", nil
-	}
-	b, err := io.ReadAll(f)
-	if err != nil {
-		return "", err
-	}
-	if err := filesystem.ValidateIgnore(string(b)); err != nil {
+	if err := filesystem.ValidateIgnore(combined.String()); err != nil {
 		return "", errors.WrapIf(err, "backup: invalid ignore file")
 	}
-	return string(b), nil
+	return combined.String(), nil
 }
 
 // Backup performs a server backup and then emits the event over the server

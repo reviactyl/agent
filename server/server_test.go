@@ -102,29 +102,36 @@ func TestBackupReturnsCallbackError(t *testing.T) {
 	}
 }
 
-func TestGetServerwideIgnoredFilesReadsDenylistedPteroignore(t *testing.T) {
+func TestGetServerwideIgnoredFilesReadsDenylistedIgnoreFiles(t *testing.T) {
 	config.Set(&config.Configuration{AuthenticationToken: "test"})
 	root := t.TempDir()
 	contents := "secret.txt\n"
+	secondary := "private/**\n"
 	if err := os.WriteFile(filepath.Join(root, ".pteroignore"), []byte(contents), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fsys, err := filesystem.New(root, 0, []string{".pteroignore"})
+	if err := os.WriteFile(filepath.Join(root, ".ignore"), []byte(secondary), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fsys, err := filesystem.New(root, 0, []string{".pteroignore", ".ignore"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = fsys.UnixFS().Close() })
 
-	if _, _, err := fsys.File(".pteroignore"); !filesystem.IsErrorCode(err, filesystem.ErrCodeDenylistFile) {
-		t.Fatalf("Filesystem.File error = %v, want denylist error", err)
+	for _, name := range []string{".pteroignore", ".ignore"} {
+		if _, _, err := fsys.File(name); !filesystem.IsErrorCode(err, filesystem.ErrCodeDenylistFile) {
+			t.Fatalf("Filesystem.File(%q) error = %v, want denylist error", name, err)
+		}
 	}
 	srv := &Server{fs: fsys}
 	got, err := srv.getServerwideIgnoredFiles()
 	if err != nil {
 		t.Fatalf("getServerwideIgnoredFiles() error = %v", err)
 	}
-	if got != contents {
-		t.Fatalf("getServerwideIgnoredFiles() = %q, want %q", got, contents)
+	want := contents + secondary
+	if got != want {
+		t.Fatalf("getServerwideIgnoredFiles() = %q, want %q", got, want)
 	}
 }
 
